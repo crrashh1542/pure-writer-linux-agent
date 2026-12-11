@@ -1,0 +1,36 @@
+# 当 agent 目录发生变更并推送时，自动编译打包兼容层并上传产物
+name: Build Agent Jar
+
+on:
+  push:
+    paths:
+      - "agent/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Compile Agent
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pure-writer-linux-agent
+          path: build/pure-writer-linux-agent.jar
+          if-no-files-found: error

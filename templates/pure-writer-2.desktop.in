@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pure Writer 2
+Name[zh_CN]=纯纯写作 2
+Comment=Pure Writer Desktop 2
+Exec=@INSTALL_DIR@/pure-writer-2.sh %U
+Icon=pure-writer-2
+Terminal=false
+Categories=Office;TextEditor;Utility;
+StartupWMClass=com-drakeet-writer-Wwwwwww

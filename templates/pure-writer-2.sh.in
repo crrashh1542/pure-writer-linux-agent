@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+BASE_DIR="@INSTALL_DIR@"
+APP_DIR="$BASE_DIR/app"
+
+# 优先使用原版 Pure Writer 2.cfg，否则自动匹配 app 目录下的首个 .cfg 文件
+CFG_FILE="$APP_DIR/Pure Writer 2.cfg"
+if [[ ! -f "$CFG_FILE" ]]; then
+  for candidate in "$APP_DIR"/*.cfg; do
+    if [[ -f "$candidate" ]]; then
+      CFG_FILE="$candidate"
+      break
+    fi
+  done
+fi
+
+# 优先使用独立运行时叠加目录下的 java，确保 java.home 指向可写路径
+JAVA_BIN="$BASE_DIR/runtime/bin/java"
+if [[ ! -x "$JAVA_BIN" ]]; then
+  JAVA_BIN="@SYSTEM_JDK@/bin/java"
+fi
+if [[ ! -x "$JAVA_BIN" ]]; then
+  JAVA_BIN="$(command -v java)"
+fi
+
+CP=""
+MAIN_CLASS="com.drakeet.writer.Wwwwwww"
+JAVA_OPTS=()
+
+# 从 .cfg 配置文件动态解析 classpath、主类与 JVM 参数
+if [[ -f "$CFG_FILE" ]]; then
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      app.classpath=*)
+        entry="${line#app.classpath=}"
+        entry="${entry//\$APPDIR/$APP_DIR}"
+        entry="${entry//\\//}"
+        if [[ -n "$CP" ]]; then
+          CP="$CP:$entry"
+        else
+          CP="$entry"
+        fi
+        ;;
+      app.mainclass=*)
+        MAIN_CLASS="${line#app.mainclass=}"
+        ;;
+      java-options=*)
+        opt="${line#java-options=}"
+        case "$opt" in
+          # 过滤仅适用于 macOS / Windows 的图形后端或 Dock 参数
+          -Xdock:*|-Dsun.java2d.metal=*|-Dsun.java2d.noddraw=*|-Dsun.java2d.d3d=*|-Dsun.java2d.pmoffscreen=*)
+            ;;
+          *)
+            JAVA_OPTS+=("$opt")
+            ;;
+        esac
+        ;;
+    esac
+  done < "$CFG_FILE"
+fi
+
+# 若缺少 .cfg 或未配置 classpath，则动态扫描 Kuromi/*.jar 与 app.jar
+if [[ -z "$CP" ]]; then
+  if [[ -d "$APP_DIR/Kuromi" ]]; then
+    while IFS= read -r jar_path; do
+      [[ -f "$jar_path" ]] || continue
+      if [[ -n "$CP" ]]; then
+        CP="$CP:$jar_path"
+      else
+        CP="$jar_path"
+      fi
+    done < <(ls -1 "$APP_DIR/Kuromi/"*.jar 2>/dev/null | sort -Vr || true)
+  fi
+  if [[ -f "$APP_DIR/app.jar" ]]; then
+    if [[ -n "$CP" ]]; then
+      CP="$CP:$APP_DIR/app.jar"
+    else
+      CP="$APP_DIR/app.jar"
+    fi
+  fi
+fi
+
+# 若缺少 .cfg 或未指定 JVM 参数，则使用基础参数并尝试从 Kuromi 动态解析版本号
+if [[ ${#JAVA_OPTS[@]} -eq 0 ]]; then
+  JAVA_OPTS=(
+    "-Dfile.encoding=UTF-8"
+    "-XX:+IgnoreUnrecognizedVMOptions"
+    "-XX:-OmitStackTraceInFastThrow"
+    "-Dswing.bufferPerWindow=true"
+  )
+
+  VERSION_NAME=""
+  VERSION_CODE=""
+  PLACED_VERSION_FILE="$APP_DIR/Kuromi/PlacedVersion"
+  if [[ -f "$PLACED_VERSION_FILE" ]]; then
+    raw_code="$(tr -cd '0-9' < "$PLACED_VERSION_FILE")"
+    if [[ -n "$raw_code" && "$raw_code" -ge 1000000 ]]; then
+      v_major=$((raw_code / 1000000))
+      v_minor=$(((raw_code % 1000000) / 10000))
+      v_patch=$(((raw_code % 10000) / 1000))
+      VERSION_NAME="${v_major}.${v_minor}.${v_patch}"
+      VERSION_CODE="$raw_code"
+    fi
+  fi
+
+  if [[ -z "$VERSION_NAME" && -d "$APP_DIR/Kuromi" ]]; then
+    top_jar="$(ls -1 "$APP_DIR/Kuromi/"*.jar 2>/dev/null | sort -Vr | head -n 1 || true)"
+    if [[ -n "$top_jar" ]]; then
+      jar_base="$(basename "$top_jar" .jar)"
+      if [[ "$jar_base" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+        v_major="${BASH_REMATCH[1]}"
+        v_minor="${BASH_REMATCH[2]}"
+        v_patch="${BASH_REMATCH[3]}"
+        VERSION_NAME="${v_major}.${v_minor}.${v_patch}"
+        VERSION_CODE=$((v_major * 1000000 + v_minor * 10000 + v_patch * 1000))
+      fi
+    fi
+  fi
+
+  if [[ -n "$VERSION_NAME" && -n "$VERSION_CODE" ]]; then
+    JAVA_OPTS+=(
+      "-Djpackage.app-version=$VERSION_NAME"
+      "-DnativeVersionName=$VERSION_NAME"
+      "-DnativeVersionCode=$VERSION_CODE"
+    )
+  fi
+fi
+
+# 将 libs/*.jar 前置到 classpath 最前面，确保 Linux 原生 lib7-Zip-JBinding 优先于 Windows 平台资源被加载
+LIBS_CP=""
+if [[ -d "$BASE_DIR/libs" ]]; then
+  for lib_jar in "$BASE_DIR/libs/"*.jar; do
+    [[ -f "$lib_jar" ]] || continue
+    if [[ -n "$LIBS_CP" ]]; then
+      LIBS_CP="$LIBS_CP:$lib_jar"
+    else
+      LIBS_CP="$lib_jar"
+    fi
+  done
+fi
+if [[ -n "$LIBS_CP" ]]; then
+  CP="$LIBS_CP:$CP"
+fi
+
+# 自动挂载 Linux 兼容层 Agent（若存在）
+AGENT_JAR="$BASE_DIR/agent/pure-writer-linux-agent.jar"
+AGENT_ARGS=()
+if [[ -f "$AGENT_JAR" ]]; then
+  AGENT_ARGS+=("-javaagent:$AGENT_JAR")
+fi
+
+exec "$JAVA_BIN" \
+  "${AGENT_ARGS[@]}" \
+  "-Djpackage.app-path=$BASE_DIR/pure-writer-2.sh" \
+  "${JAVA_OPTS[@]}" \
+  -cp "$CP" \
+  "$MAIN_CLASS" "$@"
