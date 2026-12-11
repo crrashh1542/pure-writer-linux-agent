@@ -46,7 +46,7 @@ sudo ./install.sh /path/to/PureWriter-x.y.z-Windows-x64.exe --build \
 ### 2. 手动编译构建兼容层
 
 ```bash
-./build.sh
+make
 ```
 
 产物输出至 build/pure-writer-linux-agent.jar。编译后若要执行安装，在启动命令中加上 `-javaagent:/path/to/pure-writer-linux-agent.jar` 即可。

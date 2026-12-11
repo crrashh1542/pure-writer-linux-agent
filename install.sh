@@ -31,7 +31,7 @@ usage() {
   --jdk <path>           指定 Linux JDK/JRE 17+ 目录
   --extra-fonts <path>   额外导入的 .ttf/.otf 字体文件或目录，可重复指定
   --download             自动从网络下载 pure-writer-linux-agent.jar，默认启用
-  --build                调用 build.sh 在本地手动构建 pure-writer-linux-agent.jar
+  --build                通过 make 在本地手动构建 pure-writer-linux-agent.jar
   --local-jar <path>     使用指定的本地 pure-writer-linux-agent.jar 文件
   --jar-url <url>        覆盖 pure-writer-linux-agent.jar 的默认下载地址
   --sevenzip-jar <path>  使用指定的本地 Linux sevenzipjbinding 平台 JAR
@@ -522,6 +522,15 @@ download_agent_jar() {
   fi
 }
 
+# 调用 Makefile 在本地编译打包 pure-writer-linux-agent.jar
+run_local_build() {
+  if ! command -v make >/dev/null 2>&1; then
+    echo "错误: 系统中未安装 make，无法执行本地构建。" >&2
+    return 1
+  fi
+  make -C "$SCRIPT_DIR" JDK="$SYSTEM_JDK" OUT_JAR="$TARGET_AGENT_JAR"
+}
+
 if [[ "$AGENT_MODE" == "local" ]]; then
   if [[ ! -f "$LOCAL_JAR" ]]; then
     echo "错误: 找不到本地 JAR 文件: $LOCAL_JAR" >&2
@@ -529,21 +538,21 @@ if [[ "$AGENT_MODE" == "local" ]]; then
   fi
   cp "$LOCAL_JAR" "$TARGET_AGENT_JAR"
 elif [[ "$AGENT_MODE" == "build" ]]; then
-  "$SCRIPT_DIR/build.sh" --jdk "$SYSTEM_JDK" --out "$TARGET_AGENT_JAR"
+  run_local_build
 else
   if ! download_agent_jar "$JAR_URL" "$TARGET_AGENT_JAR"; then
     rm -f "$TARGET_AGENT_JAR"
     echo "警告: 从 $JAR_URL 下载 pure-writer-linux-agent.jar 失败。" >&2
     if [[ -t 0 && -x "$SYSTEM_JDK/bin/javac" ]]; then
-      read -r -p "是否改为使用本地 build.sh 手动构建？[Y/n] " fallback_ans
+      read -r -p "是否改为使用本地 make 手动构建？[Y/n] " fallback_ans
       if [[ "${fallback_ans:-Y}" =~ ^[Yy]$ ]]; then
-        "$SCRIPT_DIR/build.sh" --jdk "$SYSTEM_JDK" --out "$TARGET_AGENT_JAR"
+        run_local_build
       else
         echo "已取消。你也可以稍后通过 --build 或 --local-jar <路径> 重试。" >&2
         exit 1
       fi
     else
-      echo "提示: 若当前处于离线环境或 Release 不可用，请改用 --build（需要 javac 17+）或 --local-jar <路径>。" >&2
+      echo "提示: 若当前处于离线环境或 Release 不可用，请改用 --build（需要 javac 17+ 与 make）或 --local-jar <路径>。" >&2
       exit 1
     fi
   fi
